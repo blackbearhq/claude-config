@@ -8,12 +8,12 @@ Input: $ARGUMENTS
 
 - `ready` (default when empty) — every card in the Glacier **Ready** column of `GLACIER_PROJECT_ID` (resolved by role as in `glacier-sync`, so a column named "Committed" also counts)
 - `card <id> [card <id> ...]` — specific Glacier cards
-- `issue <n> [issue <n> ...]` — specific GitHub issues in the current repo (`blackbearhq/<repo>`)
+- `issue <n> [issue <n> ...]` — specific GitHub issues in the current repo (`<org>/<repo>` from `origin`)
 - `wip=<n>` — override the concurrency cap
 
 ## Phase 0 — Preflight (stop on any failure)
 
-1. Confirm this is a git repo with an `origin` remote under `blackbearhq`, and the main checkout is clean (`git status --porcelain` empty).
+1. Confirm this is a git repo whose `origin` remote is a GitHub repo owned by an allowed org, and the main checkout is clean (`git status --porcelain` empty). The allowed orgs are `blackbearhq` and `talumahq`; the env var `PULL_ALLOWED_ORGS` (comma-separated) replaces that list when set.
 2. Confirm `.claude/worktrees/` is in `.gitignore` and `.worktreeinclude` exists and lists `.env.local`. If either is missing, show the two-line fix and stop.
 3. If Glacier is enabled (`GLACIER_ENABLED=true` + IDs), resolve columns via `Glacier:list_columns` and read the **In Progress** WIP limit. Concurrency cap = `wip=` argument, else the In Progress WIP limit minus cards already in progress, else **3**. Hard ceiling: 5.
 
