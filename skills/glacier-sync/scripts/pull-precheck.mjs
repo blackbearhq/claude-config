@@ -3,9 +3,11 @@
 //
 // Usage:  node pull-precheck.mjs <repo-path> [--json]
 //
-// Exit 0  → there is work an agent may pull AND room under the In Progress WIP limit.
-// Exit 1  → nothing to do (no eligible cards, or WIP is full). The run should be skipped.
+// Exit 0  → there is work an agent may pull AND room under the In Progress and In Review WIP limits.
+// Exit 1  → nothing to do (no eligible cards, or a column is full). The run should be skipped.
 // Exit 2  → not configured or the board could not be read. The run should be skipped.
+//
+// This only avoids pointless runs. The decision itself is made by the pull_next_card tool.
 //
 // "Eligible" = a card in the committed queue column whose `agentAllowed` flag is true.
 // The flag is checked on each returned card, never inferred from the filter alone:
@@ -20,8 +22,6 @@ import { join } from 'node:path'
 
 const DEFAULT_URL = 'https://www.getglacier.ai/api/mcp'
 const READY_ALIASES = ['ready', 'committed', 'to do', 'todo', 'selected']
-const IN_PROGRESS_ALIASES = ['in progress', 'doing', 'wip']
-const BACKLOG_ALIASES = ['backlog']
 
 function loadEnvFile(path) {
   if (!existsSync(path)) return {}
@@ -43,26 +43,24 @@ function loadEnvFile(path) {
 
 const norm = (s) => String(s ?? '').trim().toLowerCase()
 
-/** Same role resolution as the glacier-sync skill: name alias first, then columnType + position. */
+/**
+ * Same columns as Glacier's pull_next_card: the only active column, the last queue column before
+ * it, and every waiting column. One rule is stricter: a single queue column is a backlog, not a
+ * commitment point, unless its name says otherwise.
+ */
 export function resolveColumns(columns) {
-  const byAlias = (aliases) => columns.filter((c) => aliases.includes(norm(c.name)))
-  const one = (list) => (list.length === 1 ? list[0] : null)
+  const ofType = (type) => columns.filter((c) => c.columnType === type).sort((a, b) => a.position - b.position)
+  const active = ofType('active')
+  const inProgress = active.length === 1 ? active[0] : null
+  const queues = ofType('queue')
+  const last = inProgress ? queues.filter((c) => c.position < inProgress.position).at(-1) : null
+  const ready = last && (queues.length > 1 || READY_ALIASES.includes(norm(last.name))) ? last : null
+  return { ready, inProgress, review: ofType('waiting') }
+}
 
-  let inProgress = one(byAlias(IN_PROGRESS_ALIASES))
-  if (!inProgress) inProgress = one(columns.filter((c) => c.columnType === 'active'))
-
-  let ready = one(byAlias(READY_ALIASES))
-  if (!ready) {
-    const backlogIds = new Set(byAlias(BACKLOG_ALIASES).map((c) => c.id))
-    const queues = columns
-      .filter((c) => c.columnType === 'queue' && !backlogIds.has(c.id))
-      .sort((a, b) => b.position - a.position)
-    // With several unnamed queue columns the committed one is the last before work starts.
-    // A single queue column is the backlog, not a commitment point — do not pull from it.
-    const allQueues = columns.filter((c) => c.columnType === 'queue')
-    ready = allQueues.length > 1 ? (queues[0] ?? null) : null
-  }
-  return { ready, inProgress }
+/** Columns that stop a pull because they are at or over their WIP limit. */
+export function fullColumns(columns) {
+  return columns.filter((c) => c.wipLimit != null && Number(c.cardCount ?? 0) >= c.wipLimit)
 }
 
 async function callTool(url, apiKey, name, args) {
@@ -108,24 +106,21 @@ async function main() {
   const base = { project_id: env.GLACIER_PROJECT_ID, workspace_id: env.GLACIER_WORKSPACE_ID }
 
   const columns = await callTool(url, env.GLACIER_API_KEY, 'list_columns', base)
-  const { ready, inProgress } = resolveColumns(columns)
-  if (!ready || !inProgress) {
-    say({ run: false, reason: `could not resolve the ${!ready ? 'committed' : 'in-progress'} column on this board` })
-    return 2
-  }
-
-  // Agents pull only from a commitment queue: a column named Ready/Committed AND typed `queue`.
-  if (ready.columnType !== 'queue') {
-    say({ run: false, reason: `"${ready.name}" is typed "${ready.columnType}", not "queue"; agents only pull from a queue column` })
+  const { ready, inProgress, review } = resolveColumns(columns)
+  const missing = !inProgress ? 'single active' : !ready ? 'committed queue' : review.length === 0 ? 'review (type "waiting")' : null
+  if (missing) {
+    say({ run: false, reason: `could not resolve the ${missing} column on this board` })
     return 2
   }
 
   // No WIP limit means no bound on how much agents could start — refuse to run unattended.
-  if (inProgress.wipLimit == null) {
-    say({ run: false, reason: `"${inProgress.name}" has no WIP limit; set one before letting agents pull` })
+  const unlimited = [inProgress, ...review].filter((c) => c.wipLimit == null)
+  if (unlimited.length > 0) {
+    say({ run: false, reason: `no WIP limit on ${unlimited.map((c) => `"${c.name}"`).join(', ')}; set one before letting agents pull` })
     return 2
   }
   const room = inProgress.wipLimit - Number(inProgress.cardCount ?? 0)
+  const full = fullColumns([inProgress, ...review])
 
   const listed = await callTool(url, env.GLACIER_API_KEY, 'list_cards', {
     ...base,
@@ -136,15 +131,16 @@ async function main() {
   const eligible = (listed.cards ?? []).filter((c) => c.agentAllowed === true)
 
   const result = {
-    run: eligible.length > 0 && room > 0,
+    run: eligible.length > 0 && full.length === 0,
     eligible: eligible.map((c) => c.cardId),
     committedColumn: ready.name,
     inProgressColumn: inProgress.name,
     wipRoom: room,
+    fullColumns: full.map((c) => c.name),
     reason: '',
   }
   if (eligible.length === 0) result.reason = `no agent-allowed cards in "${ready.name}"`
-  else if (room <= 0) result.reason = `${eligible.length} agent-allowed card(s) waiting, but "${inProgress.name}" is at its WIP limit`
+  else if (full.length > 0) result.reason = `${eligible.length} agent-allowed card(s) waiting, but at the WIP limit: ${full.map((c) => `"${c.name}"`).join(', ')}`
   else result.reason = `${eligible.length} agent-allowed card(s) in "${ready.name}", room for ${room} in "${inProgress.name}"`
 
   say(result)
