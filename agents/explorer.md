@@ -3,7 +3,7 @@ name: explorer
 description: Fast codebase exploration, file discovery, and structure analysis. Use for any read-only investigation before making changes.
 model: haiku
 effort: low
-maxTurns: 5
+maxTurns: 20
 tools: Read, Glob, Grep, Bash
 color: blue
 ---
