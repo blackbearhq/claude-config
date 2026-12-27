@@ -68,6 +68,13 @@ confidence: high | medium | low
 
 Explorers never edit files.
 
+**Unfinished scouts.** Continue a scout once, with `SendMessage`, only if one of these is true:
+
+- It stopped without returning the block
+- It returned `spec_clear: yes` and `confidence: medium`, and named files it had not read as the reason
+
+Ask it to read what is missing and return the block again with its own updated judgement, whether higher, lower or unchanged. Never say which confidence you need. The second answer is final. A scout that is unsure for any other reason is not continued: its first answer stands.
+
 ## Phase 3 — Decide (no approval; the rules decide)
 
 A card is **started** only if ALL hold:
@@ -78,7 +85,7 @@ A card is **started** only if ALL hold:
 4. `files_touched` does not overlap a card already selected in this run, or any other card in In Progress or In Review that you can see a branch or PR for (treat a directory's `index.ts`, route groups and shared `lib/` utils as overlap)
 5. It does not touch auth, billing, permissions, secrets handling or CI
 
-Go through the cards in the order you pulled them. A scout that fails or returns nothing usable counts as `confidence: low`. Each card that is not started gets one of two outcomes:
+Go through the cards in the order you pulled them. A scout that still has no usable block after that counts as `confidence: low`. Each card that is not started gets one of two outcomes:
 
 - **Handed back** (fails rule 1, 2, 3 or 5): this needs a human. Do all three, in this order:
   1. `Glacier:update_card(card_id, agent_allowed: false)`, so no later run pulls it again
