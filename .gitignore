@@ -1,3 +1,20 @@
+# Credentials (never commit: this repo is public)
+# Claude Code stores its login in .credentials.json on Linux; .mcp.json can hold server passwords
+.credentials.json
+.mcp.json
+.claude.json
+.env
+.env.*
+!.env.example
+
+# Private session data (may contain prompts, paths and account details)
+sessions/
+session-env/
+backups/
+agent-memory/
+telemetry/
+mcp-needs-auth-cache.json
+
 # Personal plan files (generated per-session)
 plans/
 
