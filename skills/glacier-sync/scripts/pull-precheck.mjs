@@ -12,6 +12,7 @@
 // "Eligible" = a card in the committed queue column whose `agentAllowed` flag is true.
 // The flag is checked on each returned card, never inferred from the filter alone:
 // a Glacier server that predates the flag ignores the filter and returns every card.
+// A card waiting on a person is not eligible: pull_next_card skips it until someone resolves it.
 //
 // Reads from <repo-path>/.env.local (or the environment):
 //   GLACIER_ENABLED=true, GLACIER_WORKSPACE_ID, GLACIER_PROJECT_ID, GLACIER_API_KEY
@@ -61,6 +62,11 @@ export function resolveColumns(columns) {
 /** Columns that stop a pull because they are at or over their WIP limit. */
 export function fullColumns(columns) {
   return columns.filter((c) => c.wipLimit != null && Number(c.cardCount ?? 0) >= c.wipLimit)
+}
+
+/** Cards pull_next_card could take. */
+export function eligibleCards(cards) {
+  return cards.filter((c) => c.agentAllowed === true && !c.waitingOn)
 }
 
 async function callTool(url, apiKey, name, args) {
@@ -128,7 +134,7 @@ async function main() {
     agent_allowed: true,
     limit: 100,
   })
-  const eligible = (listed.cards ?? []).filter((c) => c.agentAllowed === true)
+  const eligible = eligibleCards(listed.cards ?? [])
 
   const result = {
     run: eligible.length > 0 && full.length === 0,
@@ -139,7 +145,7 @@ async function main() {
     fullColumns: full.map((c) => c.name),
     reason: '',
   }
-  if (eligible.length === 0) result.reason = `no agent-allowed cards in "${ready.name}"`
+  if (eligible.length === 0) result.reason = `no cards agents can take now in "${ready.name}"`
   else if (full.length > 0) result.reason = `${eligible.length} agent-allowed card(s) waiting, but at the WIP limit: ${full.map((c) => `"${c.name}"`).join(', ')}`
   else result.reason = `${eligible.length} agent-allowed card(s) in "${ready.name}", room for ${room} in "${inProgress.name}"`
 
